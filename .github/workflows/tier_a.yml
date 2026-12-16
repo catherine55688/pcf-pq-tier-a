@@ -1,0 +1,90 @@
+# Tier A on GitHub Actions (free shared runners).
+#
+# Runner CPUs are not guaranteed to expose AVX-512. This workflow checks
+# /proc/cpuinfo first and only runs the benchmark when avx512f is present.
+# If the summary says "avx512f: no", re-run or try the other OS entry.
+#
+# How to use:
+#   1) Create a GitHub repo (public is enough; it does NOT need the thesis).
+#   2) Copy this file to  .github/workflows/tier_a.yml
+#   3) Copy  run_tier_a.sh  and  parse_tier_a.py  to  analysis/cloud_labrador_tier_a/
+#   4) Push, then Actions -> "tier-a-labrador-bench" -> Run workflow.
+#   5) Download the "tier-a-*" artifact and send summary.json back.
+#
+# Scope reminder: this benchmarks upstream lattice-dogs/labrador
+# (Greyhound / Chihuahua / Dachshund + Labrador). It is NOT the thesis
+# joint statement (bilinear aggregate + Merkle-VC path + range), and it
+# does NOT validate the 40-80 KB estimate.
+
+name: tier-a-labrador-bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "Repetitions per test (median is reported)"
+        required: false
+        default: "3"
+      commit:
+        description: "Pinned lattice-dogs/labrador commit (optional)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: bench (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    env:
+      RUNS: ${{ inputs.runs }}
+      LABRADOR_COMMIT: ${{ inputs.commit }}
+      WORKDIR: ${{ runner.temp }}/labrador-tier-a
+      OUTDIR: ${{ runner.temp }}/labrador-tier-a/results
+
+    steps:
+      - name: Checkout helper repo
+        uses: actions/checkout@v4
+
+      - name: Detect AVX-512
+        id: avx
+        run: |
+          echo "### ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
+          grep -m1 -i 'model name' /proc/cpuinfo >> "$GITHUB_STEP_SUMMARY" || true
+          if grep -qw avx512f /proc/cpuinfo; then
+            echo "avx512f: **yes**" >> "$GITHUB_STEP_SUMMARY"
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "avx512f: **no** (benchmark skipped on this runner)" >> "$GITHUB_STEP_SUMMARY"
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Tier A benchmark
+        if: steps.avx.outputs.ok == '1'
+        run: |
+          bash analysis/cloud_labrador_tier_a/run_tier_a.sh
+
+      - name: Parse results
+        if: steps.avx.outputs.ok == '1'
+        run: |
+          python3 analysis/cloud_labrador_tier_a/parse_tier_a.py \
+            "$OUTDIR" -o "$OUTDIR/summary.json"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$OUTDIR/summary.json" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifacts
+        if: steps.avx.outputs.ok == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tier-a-${{ matrix.os }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/labrador-tier-a/results
+            ${{ runner.temp }}/labrador-tier-a/tier_a_results.tar.gz
+          if-no-files-found: error
