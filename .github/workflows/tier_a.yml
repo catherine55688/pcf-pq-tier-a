@@ -45,8 +45,6 @@ jobs:
     env:
       RUNS: ${{ inputs.runs }}
       LABRADOR_COMMIT: ${{ inputs.commit }}
-      WORKDIR: ${{ runner.temp }}/labrador-tier-a
-      OUTDIR: ${{ runner.temp }}/labrador-tier-a/results
 
     steps:
       - name: Checkout helper repo
@@ -68,11 +66,14 @@ jobs:
       - name: Run Tier A benchmark
         if: steps.avx.outputs.ok == '1'
         run: |
+          export WORKDIR="$GITHUB_WORKSPACE/tier-a-work"
+          export OUTDIR="$GITHUB_WORKSPACE/tier-a-results"
           bash analysis/cloud_labrador_tier_a/run_tier_a.sh
 
       - name: Parse results
         if: steps.avx.outputs.ok == '1'
         run: |
+          export OUTDIR="$GITHUB_WORKSPACE/tier-a-results"
           python3 analysis/cloud_labrador_tier_a/parse_tier_a.py \
             "$OUTDIR" -o "$OUTDIR/summary.json"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
@@ -85,6 +86,6 @@ jobs:
         with:
           name: tier-a-${{ matrix.os }}-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/labrador-tier-a/results
-            ${{ runner.temp }}/labrador-tier-a/tier_a_results.tar.gz
+            ${{ github.workspace }}/tier-a-results
+            ${{ github.workspace }}/tier-a-work/tier_a_results.tar.gz
           if-no-files-found: error
